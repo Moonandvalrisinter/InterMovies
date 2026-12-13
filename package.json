@@ -10,7 +10,7 @@
     "build": "vite build",
     "app": "npm run build && electron .",
     "dist": "npm run build && electron-builder --win portable",
-    "dist:setup": "npm run build && electron-builder --win nsis"
+    "dist:setup": "npm run build && electron-builder --win nsis --publish never"
   },
   "dependencies": {
     "hls.js": "^1.7.5",
