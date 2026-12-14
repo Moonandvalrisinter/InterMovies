@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('desktop', {
   tmdbStudio: studioId => ipcRenderer.invoke('tmdb:studio', studioId),
   tmdbDetails: (tmdbId, mediaType) => ipcRenderer.invoke('tmdb:details', { tmdbId, mediaType }),
   tmdbSeason: (tmdbId, seasonNumber) => ipcRenderer.invoke('tmdb:season', { tmdbId, seasonNumber }),
+  nartyaResolve: tmdbId => ipcRenderer.invoke('nartya:resolve', { tmdbId }),
   onMaximized: callback => {
     const listener = (_, value) => callback(value);
     ipcRenderer.on('window:maximized', listener);

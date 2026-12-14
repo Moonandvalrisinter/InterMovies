@@ -83,7 +83,10 @@ app.whenReady().then(() => {
       if (host === '127.0.0.1' || host === 'localhost') return false;
       if (host.endsWith('themoviedb.org') || host.endsWith('tmdb.org') || host.endsWith('unsplash.com')) return false;
       if (host.endsWith('youtube.com') || host.endsWith('youtu.be') || host.endsWith('ytimg.com') || host.endsWith('googlevideo.com') || host.endsWith('ggpht.com') || host.endsWith('google.com')) return false;
+      if (host.endsWith('peerjs.com')) return false;
       if (host === 'purstream-worke.a01083831422.workers.dev') return false;
+      if (host === 'novastream-auth.a01083831422.workers.dev') return false;
+      if (host === 'movie.nartya.app') return false;
       return true;
     } catch {
       return false;
@@ -289,6 +292,121 @@ app.whenReady().then(() => {
       runtime: ep.runtime || null,
       still: ep.still_path ? `https://image.tmdb.org/t/p/w500${ep.still_path}` : '',
     }));
+  });
+
+  ipcMain.handle('nartya:resolve', async (_, { tmdbId } = {}) => {
+    const numericId = Number(tmdbId);
+    if (!Number.isInteger(numericId) || numericId <= 0) {
+      throw new Error('Identifiant TMDB invalide.');
+    }
+
+    let token = process.env.NARTYA_TOKEN?.trim() || '';
+    if (!token) {
+      try {
+        const workerRes = await fetch('https://novastream-auth.a01083831422.workers.dev/access-token', {
+          signal: AbortSignal.timeout(10000),
+        });
+        if (workerRes.ok) {
+          token = (await workerRes.text()).trim();
+        }
+      } catch {
+        // Fallback sur le stockage local ci-dessous
+      }
+    }
+    if (!token) {
+      const leveldbDir = path.join(
+        process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
+        'nartya-movie',
+        'Local Storage',
+        'leveldb'
+      );
+      if (fs.existsSync(leveldbDir)) {
+        const files = fs
+          .readdirSync(leveldbDir)
+          .filter(f => f.endsWith('.log') || f.endsWith('.ldb'))
+          .map(f => {
+            const fullPath = path.join(leveldbDir, f);
+            return { fullPath, mtime: fs.statSync(fullPath).mtimeMs };
+          })
+          .sort((a, b) => b.mtime - a.mtime);
+
+        const jwtRegex = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;
+        for (const file of files) {
+          const content = fs.readFileSync(file.fullPath, 'latin1');
+          const matches = content.match(jwtRegex);
+          if (matches && matches.length > 0) {
+            token = matches[matches.length - 1];
+            break;
+          }
+        }
+      }
+    }
+
+    if (!token) {
+      throw new Error('Aucun token de lecture trouvé.');
+    }
+
+    const authHeaders = {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/json',
+    };
+
+    const sourcesRes = await fetch(`https://movie.nartya.app/v1/sources/movie/${encodeURIComponent(String(numericId))}`, {
+      headers: authHeaders,
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!sourcesRes.ok) {
+      throw new Error(`Sources secondaires HTTP ${sourcesRes.status}`);
+    }
+    const sourcesData = await sourcesRes.json();
+    const rawSources = Array.isArray(sourcesData?.sources) ? sourcesData.sources : [];
+    if (!rawSources.length) {
+      throw new Error('Aucune source secondaire disponible.');
+    }
+
+    const bestId = sourcesData?.best;
+    const orderedSources = [...rawSources].sort((a, b) => {
+      if (a?.id === bestId) return -1;
+      if (b?.id === bestId) return 1;
+      return 0;
+    });
+
+    const resolved = await Promise.allSettled(
+      orderedSources.map(async (src, index) => {
+        if (!src?.token) return null;
+        const streamRes = await fetch(`https://movie.nartya.app/v1/stream/${encodeURIComponent(src.token)}`, {
+          headers: authHeaders,
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!streamRes.ok) return null;
+        const streamJson = await streamRes.json();
+        const directUrl = typeof streamJson?.url === 'string' ? streamJson.url.trim() : '';
+        if (!directUrl) return null;
+
+        const parts = [src.lang, src.label].filter(Boolean);
+        const name = parts.length ? `NovaStream (${parts.join(' · ')})` : `NovaStream ${index + 1}`;
+        return { url: directUrl, name, episode: null };
+      })
+    );
+
+    const directUrls = resolved
+      .filter(r => r.status === 'fulfilled' && r.value)
+      .map(r => r.value);
+
+    if (!directUrls.length) {
+      throw new Error('Aucun flux secondaire résolu.');
+    }
+
+    return {
+      internalId: null,
+      tmdbId: numericId,
+      title: '',
+      type: 'movie',
+      count: directUrls.length,
+      urls: directUrls,
+      warning: null,
+      provider: 'novastream',
+    };
   });
 
   ipcMain.on('window:action', (event, action) => {

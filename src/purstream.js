@@ -9,20 +9,7 @@ export class PurstreamError extends Error {
   }
 }
 
-/**
- * Résout les flux directs Purstream pour un identifiant TMDB numérique.
- * À appeler UNIQUEMENT au moment de la lecture (jamais en avance, jamais en cache).
- * Ne retourne que les liens directs (`url` / `original_url`), jamais `proxy_url`.
- */
-export async function resolveStream(tmdbId, { signal } = {}) {
-  const numericId = Number(tmdbId);
-  if (!Number.isInteger(numericId) || numericId <= 0) {
-    throw new PurstreamError('Identifiant TMDB invalide pour la lecture.', {
-      status: 400,
-      code: 'INVALID_TMDB_ID',
-    });
-  }
-
+async function resolvePurstreamDirect(numericId, { signal } = {}) {
   const endpoint = `${PURSTREAM_API_BASE}/tmdb/${encodeURIComponent(String(numericId))}`;
   let response;
 
@@ -96,7 +83,47 @@ export async function resolveStream(tmdbId, { signal } = {}) {
     count: directUrls.length,
     urls: directUrls,
     warning: typeof payload?.warning === 'string' && payload.warning.trim() ? payload.warning.trim() : null,
+    provider: 'purstream',
   };
+}
+
+/**
+ * Résout les flux directs Purstream pour un identifiant TMDB numérique,
+ * avec bascule automatique sur Nartya si Purstream échoue.
+ * À appeler UNIQUEMENT au moment de la lecture (jamais en avance, jamais en cache).
+ * Ne retourne que les liens directs (`url` / `original_url`), jamais `proxy_url`.
+ */
+export async function resolveStream(tmdbId, { signal } = {}) {
+  const numericId = Number(tmdbId);
+  if (!Number.isInteger(numericId) || numericId <= 0) {
+    throw new PurstreamError('Identifiant TMDB invalide pour la lecture.', {
+      status: 400,
+      code: 'INVALID_TMDB_ID',
+    });
+  }
+
+  try {
+    return await resolvePurstreamDirect(numericId, { signal });
+  } catch (purstreamError) {
+    if (purstreamError?.name === 'AbortError') throw purstreamError;
+
+    const nartyaResolve = typeof window !== 'undefined' ? window.desktop?.nartyaResolve : null;
+    if (typeof nartyaResolve === 'function') {
+      try {
+        const fallbackData = await nartyaResolve(numericId);
+        if (signal?.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
+        if (fallbackData && Array.isArray(fallbackData.urls) && fallbackData.urls.length > 0) {
+          return fallbackData;
+        }
+      } catch (fallbackError) {
+        if (fallbackError?.name === 'AbortError') throw fallbackError;
+      }
+    }
+
+    throw purstreamError;
+  }
 }
 
 const M3U8_PLAYER_EMBED_BASE = 'https://www.m3u8player.online/embed/m3u8';

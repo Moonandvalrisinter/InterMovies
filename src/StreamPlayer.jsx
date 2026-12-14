@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import { resolveStream } from './purstream';
+import WatchPartyPanel from './WatchPartyPanel';
 
 function parseEpisodeCode(code) {
   const match = /^S(\d+)E(\d+)$/i.exec((code || '').trim());
@@ -35,7 +36,7 @@ function formatTime(seconds) {
 
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
-export default function StreamPlayer({ item, onClose }) {
+export default function StreamPlayer({ item, username = '', onClose }) {
   const [status, setStatus] = useState('loading'); // 'loading' | 'ready' | 'error'
   const [streamData, setStreamData] = useState(null);
   const [errorMessage, setErrorMessage] = useState('');
@@ -61,6 +62,8 @@ export default function StreamPlayer({ item, onClose }) {
   const [currentQuality, setCurrentQuality] = useState(-1); // -1 = Auto
   const [hoverTime, setHoverTime] = useState(null);
   const [hoverPercent, setHoverPercent] = useState(0);
+  const [watchPartyOpen, setWatchPartyOpen] = useState(Boolean(item?.openWatchParty));
+  const [watchPartyStatus, setWatchPartyStatus] = useState({ active: false, peerCount: 1, roomCode: '' });
 
   const stageRef = useRef(null);
   const videoRef = useRef(null);
@@ -79,14 +82,14 @@ export default function StreamPlayer({ item, onClose }) {
     if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
     hideTimerRef.current = setTimeout(() => {
       const video = videoRef.current;
-      if (video && !video.paused && !activeMenu) {
+      if (video && !video.paused && !activeMenu && !watchPartyOpen) {
         setControlsVisible(false);
       }
     }, 2600);
-  }, [activeMenu]);
+  }, [activeMenu, watchPartyOpen]);
 
   useEffect(() => {
-    if (!isPlaying || activeMenu) {
+    if (!isPlaying || activeMenu || watchPartyOpen) {
       setControlsVisible(true);
       if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
     } else {
@@ -95,7 +98,7 @@ export default function StreamPlayer({ item, onClose }) {
     return () => {
       if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
     };
-  }, [isPlaying, activeMenu, showControlsTemporarily]);
+  }, [isPlaying, activeMenu, watchPartyOpen, showControlsTemporarily]);
 
   const loadStreams = useCallback(async ({ isAutoRetry = false } = {}) => {
     if (abortRef.current) abortRef.current.abort();
@@ -730,6 +733,21 @@ export default function StreamPlayer({ item, onClose }) {
                 </div>
 
                 <div className="cp-right">
+                  <button
+                    type="button"
+                    className={`cp-btn cp-pill-btn${watchPartyOpen || watchPartyStatus.active ? ' active' : ''}`}
+                    onClick={() => setWatchPartyOpen(v => !v)}
+                    title="Watch Party (regarder ensemble)"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                      <circle cx="9" cy="7" r="4" />
+                      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                    </svg>
+                    <span>{watchPartyStatus.active ? `${watchPartyStatus.roomCode} (${watchPartyStatus.peerCount})` : 'Watch Party'}</span>
+                  </button>
+
                   {audioTracks.length > 1 && (
                     <div className="cp-menu-wrap">
                       <button
@@ -873,6 +891,17 @@ export default function StreamPlayer({ item, onClose }) {
                 </div>
               </div>
             </div>
+            <WatchPartyPanel
+              open={watchPartyOpen}
+              onClose={() => setWatchPartyOpen(false)}
+              videoRef={videoRef}
+              item={item}
+              username={username}
+              selectedEpisode={selectedEpisode}
+              onSelectEpisode={handleEpisodeChange}
+              onStatusChange={setWatchPartyStatus}
+              autoJoinCode={item?.joinCode || ''}
+            />
           </div>
         )}
       </div>

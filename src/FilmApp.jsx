@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import Peer from 'peerjs';
 import StreamPlayer from './StreamPlayer';
 import StudioIntro from './StudioIntro';
 
@@ -166,7 +167,7 @@ function Sidebar({ active, onNavigate, onSettings, query, setQuery, savedCount }
     <button className="side-logo" onClick={() => onNavigate('home')} aria-label="InterMovies, accueil"><span className="side-mark">i</span><span>InterMovies</span></button>
     <label className="side-search">
       <Icon name="search" size={17} />
-      <input value={query} onChange={event => { setQuery(event.target.value); if (event.target.value) onNavigate('home'); }} placeholder="Rechercher un titre" aria-label="Rechercher dans le catalogue" />
+      <input value={query} onChange={event => { setQuery(event.target.value); if (event.target.value) onNavigate('home', { keepQuery: true }); }} placeholder="Rechercher un titre" aria-label="Rechercher dans le catalogue" />
       {!query && <kbd>⌘ K</kbd>}
     </label>
     <div className="side-group"><span className="side-label">Explorer</span>{views.slice(0, 4).map(([id, label, icon]) =>
@@ -176,6 +177,15 @@ function Sidebar({ active, onNavigate, onSettings, query, setQuery, savedCount }
     <div className="side-group side-collection"><span className="side-label">Collection</span>
       <button className={`side-link${active === 'Ma liste' ? ' active' : ''}`} onClick={() => onNavigate('Ma liste')} title="Ma liste">
         <Icon name="bookmark" /><span>Ma liste</span>{savedCount > 0 && <em>{savedCount}</em>}
+      </button>
+      <button className={`side-link${active === 'Watch Party' ? ' active' : ''}`} onClick={() => onNavigate('Watch Party')} title="Watch Party">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+          <circle cx="9" cy="7" r="4" />
+          <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+        </svg>
+        <span>Watch Party</span>
       </button>
     </div>
     <div className="side-bottom"><button className="side-link" title="Paramètres" onClick={onSettings}><Icon name="settings" /><span>Paramètres</span></button><span className="side-note">InterMovies · édition cinéma</span></div>
@@ -655,6 +665,8 @@ export default function FilmApp() {
   const [hoveredStudio, setHoveredStudio] = useState(null);
   const [studioItems, setStudioItems] = useState([]);
   const [studioLoading, setStudioLoading] = useState(false);
+  const [wpCodeInput, setWpCodeInput] = useState('');
+  const [wpJoining, setWpJoining] = useState(false);
   const [toast, setToast] = useState('');
   const [toastClosing, setToastClosing] = useState(false);
   const toastTimer = useRef(null);
@@ -786,7 +798,7 @@ export default function FilmApp() {
     setSaved(current => exists ? current.filter(id => id !== item.id) : [...current, item.id]);
     notify(exists ? 'Retiré de Ma liste' : 'Ajouté à Ma liste', exists ? 'info' : 'success', item.name);
   };
-  const navigate = view => { setActive(view); setGenre('Tout'); setActiveStudio(null); setStudioItems([]); if (view === 'home') setQuery(''); };
+  const navigate = (view, { keepQuery = false } = {}) => { setActive(view); setGenre('Tout'); setActiveStudio(null); setStudioItems([]); if (view === 'home' && !keepQuery) setQuery(''); };
 
   const studios = [
     { id: 'marvel', name: 'Marvel', subtitle: 'Univers cinématographique Marvel', color: '#E62429', bg: '#E62429', logo: 'https://image.tmdb.org/t/p/w500/mIkZDuulwMPzESbzF9lg3rD8CcO.png', invertLogo: false },
@@ -878,7 +890,89 @@ export default function FilmApp() {
     <WindowBar />
     <Sidebar active={active} onNavigate={navigate} onSettings={() => setSettingsOpen(true)} query={query} setQuery={setQuery} savedCount={saved.length} />
     <main className="main-area">
-      {active === 'Ma liste' ? <section className="library-page">
+      {active === 'Watch Party' ? <section className="library-page">
+        <span className="eyebrow">Regarder ensemble</span>
+        <h1>Watch Party<span className="title-dot">.</span></h1>
+        <p className="page-intro">Choisis un film ou une série ci-dessous pour créer un salon synchronisé, ou entre le code d’un ami.</p>
+
+        <div className="wp-hub-banner">
+          <div className="wp-hub-copy">
+            <strong>Rejoindre un salon existant</strong>
+            <span>Entre le code partagé par ton ami puis choisis le même titre (ou lance-le directement).</span>
+          </div>
+          <form
+            className="wp-hub-form"
+            onSubmit={event => {
+              event.preventDefault();
+              const code = wpCodeInput.trim().toUpperCase();
+              if (!code || wpJoining) return;
+              setWpJoining(true);
+              const probe = new Peer();
+              let settled = false;
+              const finish = errMsg => {
+                if (settled) return;
+                settled = true;
+                setWpJoining(false);
+                try { probe.destroy(); } catch {}
+                if (errMsg) notify('Watch Party', 'error', errMsg);
+              };
+              const timeout = setTimeout(() => finish(`Salon ${code} introuvable ou hors ligne.`), 8000);
+              probe.on('open', () => {
+                const conn = probe.connect(`intermovies-wp-${code}`, { reliable: true });
+                conn.on('data', data => {
+                  if (data?.type === 'sync' && data?.item) {
+                    clearTimeout(timeout);
+                    finish();
+                    setPlayer({
+                      ...data.item,
+                      initialEpisode: data.episode || null,
+                      openWatchParty: true,
+                      joinCode: code,
+                    });
+                  }
+                });
+                conn.on('error', () => {
+                  clearTimeout(timeout);
+                  finish(`Impossible de joindre le salon ${code}.`);
+                });
+              });
+              probe.on('error', () => {
+                clearTimeout(timeout);
+                finish(`Salon ${code} introuvable.`);
+              });
+            }}
+          >
+            <input
+              type="text"
+              value={wpCodeInput}
+              onChange={event => setWpCodeInput(event.target.value.toUpperCase())}
+              placeholder="Code (ex. IM-4829)"
+              maxLength={12}
+              aria-label="Code Watch Party"
+            />
+            <button type="submit" className="accent-button" disabled={wpJoining || !wpCodeInput.trim()}>
+              {wpJoining ? 'Connexion…' : 'Rejoindre'}
+            </button>
+          </form>
+        </div>
+
+        <div className="detail-section-head" style={{ marginTop: 28, marginBottom: 16 }}>
+          <span className="eyebrow">Créer un salon</span>
+          <h2>Choisis un titre à lancer en Watch Party</h2>
+        </div>
+        <div className="library-grid">
+          {catalogueItems.slice(0, 15).map(item => (
+            <MovieCard
+              key={`wp-${item.id}`}
+              item={item}
+              saved={saved.includes(item.id)}
+              onOpen={chosen => setPlayer({ ...chosen, openWatchParty: true })}
+              onPlay={chosen => setPlayer({ ...chosen, openWatchParty: true })}
+              onToggleSave={toggleSaved}
+            />
+          ))}
+        </div>
+      </section> : active === 'Ma liste' ? <section className="library-page">
         <span className="eyebrow">Votre collection</span><h1>Ma liste<span className="title-dot">.</span></h1><p className="page-intro">Les titres que vous souhaitez retrouver.</p>
         {filtered.length ? <div className="library-grid">{filtered.map(item => <MovieCard key={item.id} item={item} saved onOpen={setSelected} onPlay={setPlayer} onToggleSave={toggleSaved} />)}</div>
           : <div className="empty-library"><span className="empty-mark"><Icon name="bookmark" size={25} /></span><h2>Votre collection commence ici</h2><p>Ajoutez les films et séries à garder sous la main.</p><button className="accent-button" onClick={() => navigate('home')}>Explorer le catalogue</button></div>}
@@ -999,7 +1093,7 @@ export default function FilmApp() {
       </div>
     )}
     {selected && <Details item={selected} saved={saved.includes(selected.id)} onClose={() => setSelected(null)} onPlay={setPlayer} onToggleSave={toggleSaved} />}
-    {player && <StreamPlayer item={player} onClose={() => setPlayer(null)} />}
+    {player && <StreamPlayer item={player} username={username} onClose={() => setPlayer(null)} />}
     {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} preferences={preferences} onPreferencesChange={setPreferences} catalogCount={catalogueItems.length}
       tmdbConfigured={tmdbConfigured} tmdbBusy={tmdbBusy} tmdbMessage={tmdbMessage} onSync={loadTmdb} />}
     {toast && <div className={`toast toast-${toast.type}${toastClosing ? ' closing' : ' visible'}`} role={toast.type === 'error' ? 'alert' : 'status'} aria-live={toast.type === 'error' ? 'assertive' : 'polite'}>
