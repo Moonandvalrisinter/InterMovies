@@ -93,7 +93,7 @@ async function resolvePurstreamDirect(numericId, { signal } = {}) {
  * À appeler UNIQUEMENT au moment de la lecture (jamais en avance, jamais en cache).
  * Ne retourne que les liens directs (`url` / `original_url`), jamais `proxy_url`.
  */
-export async function resolveStream(tmdbId, { signal } = {}) {
+export async function resolveStream(tmdbId, { signal, forceFallback = false } = {}) {
   const numericId = Number(tmdbId);
   if (!Number.isInteger(numericId) || numericId <= 0) {
     throw new PurstreamError('Identifiant TMDB invalide pour la lecture.', {
@@ -102,24 +102,38 @@ export async function resolveStream(tmdbId, { signal } = {}) {
     });
   }
 
+  const trySecondaryProvider = async () => {
+    const nartyaResolve = typeof window !== 'undefined' ? window.desktop?.nartyaResolve : null;
+    if (typeof nartyaResolve !== 'function') return null;
+    const fallbackData = await nartyaResolve(numericId);
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    if (fallbackData && Array.isArray(fallbackData.urls) && fallbackData.urls.length > 0) {
+      return fallbackData;
+    }
+    return null;
+  };
+
+  if (forceFallback) {
+    const fallbackData = await trySecondaryProvider();
+    if (fallbackData) return fallbackData;
+    throw new PurstreamError('Contenu indisponible', {
+      status: 404,
+      code: 'NO_STREAMS',
+    });
+  }
+
   try {
     return await resolvePurstreamDirect(numericId, { signal });
   } catch (purstreamError) {
     if (purstreamError?.name === 'AbortError') throw purstreamError;
 
-    const nartyaResolve = typeof window !== 'undefined' ? window.desktop?.nartyaResolve : null;
-    if (typeof nartyaResolve === 'function') {
-      try {
-        const fallbackData = await nartyaResolve(numericId);
-        if (signal?.aborted) {
-          throw new DOMException('Aborted', 'AbortError');
-        }
-        if (fallbackData && Array.isArray(fallbackData.urls) && fallbackData.urls.length > 0) {
-          return fallbackData;
-        }
-      } catch (fallbackError) {
-        if (fallbackError?.name === 'AbortError') throw fallbackError;
-      }
+    try {
+      const fallbackData = await trySecondaryProvider();
+      if (fallbackData) return fallbackData;
+    } catch (fallbackError) {
+      if (fallbackError?.name === 'AbortError') throw fallbackError;
     }
 
     throw purstreamError;

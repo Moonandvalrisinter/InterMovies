@@ -100,7 +100,7 @@ export default function StreamPlayer({ item, username = '', onClose }) {
     };
   }, [isPlaying, activeMenu, watchPartyOpen, showControlsTemporarily]);
 
-  const loadStreams = useCallback(async ({ isAutoRetry = false } = {}) => {
+  const loadStreams = useCallback(async ({ isAutoRetry = false, forceFallback = false } = {}) => {
     if (abortRef.current) abortRef.current.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -113,7 +113,7 @@ export default function StreamPlayer({ item, username = '', onClose }) {
     setErrorMessage('');
 
     try {
-      const data = await resolveStream(tmdbId, { signal: controller.signal });
+      const data = await resolveStream(tmdbId, { signal: controller.signal, forceFallback });
       if (controller.signal.aborted) return;
 
       setStreamData(data);
@@ -171,7 +171,10 @@ export default function StreamPlayer({ item, username = '', onClose }) {
   const activeSource = availableSources[selectedSourceIndex] || availableSources[0] || null;
 
   const triggerStreamNetworkRetry = useCallback((detail = '') => {
-    if (retryCountRef.current < 1) {
+    if (streamData?.provider === 'purstream' && retryCountRef.current < 1) {
+      retryCountRef.current += 1;
+      loadStreams({ isAutoRetry: true, forceFallback: true });
+    } else if (retryCountRef.current < 1) {
       retryCountRef.current += 1;
       loadStreams({ isAutoRetry: true });
     } else {
@@ -182,7 +185,7 @@ export default function StreamPlayer({ item, username = '', onClose }) {
           : 'Le flux vidéo a rencontré une erreur réseau. Réessayez pour obtenir un lien frais.'
       );
     }
-  }, [loadStreams]);
+  }, [loadStreams, streamData?.provider]);
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
